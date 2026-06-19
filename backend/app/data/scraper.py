@@ -186,6 +186,7 @@ def scrape_race(race_id: str, retries: int = 2) -> bool:
             "popularity": _to_int(cols[17]),
             "finish_pos": _to_int(cols[0]),
             "finish_time": _parse_time(cols[7]),
+            "last3f": _to_float(cols[15]),   # 上がり3F (秒)
             "margin": cols[8],
             "corner_pos": cols[14],
         }

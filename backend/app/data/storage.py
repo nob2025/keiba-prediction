@@ -66,6 +66,7 @@ def init_db():
             popularity    INTEGER,
             finish_pos    INTEGER,
             finish_time   TEXT,
+            last3f        REAL,
             margin        TEXT,
             corner_pos    TEXT,
             UNIQUE(race_id, horse_number),
@@ -79,6 +80,10 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_entries_horse ON entries(horse_id);
         CREATE INDEX IF NOT EXISTS idx_races_date ON races(date);
         """)
+        # 既存DBへのカラム追加（初回のみ）
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(entries)").fetchall()]
+        if "last3f" not in cols:
+            conn.execute("ALTER TABLE entries ADD COLUMN last3f REAL")
 
 
 @contextmanager
@@ -143,16 +148,17 @@ def upsert_entry(entry: dict):
                 race_id, horse_id, jockey_id, trainer_id,
                 gate_number, horse_number, age, sex,
                 weight_carry, horse_weight, horse_weight_diff,
-                odds, popularity, finish_pos, finish_time, margin, corner_pos
+                odds, popularity, finish_pos, finish_time, last3f, margin, corner_pos
             ) VALUES (
                 :race_id, :horse_id, :jockey_id, :trainer_id,
                 :gate_number, :horse_number, :age, :sex,
                 :weight_carry, :horse_weight, :horse_weight_diff,
-                :odds, :popularity, :finish_pos, :finish_time, :margin, :corner_pos
+                :odds, :popularity, :finish_pos, :finish_time, :last3f, :margin, :corner_pos
             )
             ON CONFLICT(race_id, horse_number) DO UPDATE SET
                 finish_pos   = excluded.finish_pos,
                 finish_time  = excluded.finish_time,
+                last3f       = excluded.last3f,
                 margin       = excluded.margin,
                 odds         = excluded.odds,
                 popularity   = excluded.popularity,

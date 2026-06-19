@@ -31,6 +31,7 @@ def load_entries_df() -> pd.DataFrame:
             e.popularity,
             e.finish_pos,
             e.finish_time,
+            e.last3f,
             e.corner_pos,
             r.date,
             r.venue,
@@ -277,24 +278,37 @@ def _build_row_features(row: pd.Series, all_df: pd.DataFrame) -> dict:
 
 
 FEATURE_COLUMNS = [
-    # レース条件
+    # ---- レース条件 ----
     "distance", "surface_code", "direction_code", "grade_code",
     "weather_code", "track_cond_code", "venue_code",
-    # エントリー
+    # ---- エントリー情報 ----
     "age", "sex_code", "weight_carry",
     "horse_weight", "horse_weight_diff",
     "horse_number", "gate_number",
-    # 馬の成績
+    # ---- 馬の全体成績 ----
     "horse_n_races",
-    "horse_win_rate", "horse_place_rate", "horse_avg_finish",
+    "horse_win_rate", "horse_place_rate",
+    "horse_avg_finish",           # 直近5走平均着順
     "horse_finish_1", "horse_finish_2", "horse_finish_3",
     "horse_days_since_last",
-    "horse_place_rate_dist", "horse_place_rate_surface",
-    "horse_place_rate_venue", "horse_place_rate_dist_surface",
-    # 騎手
+    "horse_recent_form",          # 直近3走の加重平均着順（小さいほど好調）
+    "horse_form_trend",           # 直近3走平均 - その前3走平均（負なら上昇気配）
+    # ---- 馬の条件別成績（正しく計算） ----
+    "horse_place_rate_surface",   # 同一馬場（芝/ダート）
+    "horse_place_rate_dist",      # 同一距離帯（短距離/マイル/中距離/長距離）
+    "horse_place_rate_venue",     # 同一競馬場
+    # ---- スピード指数 ----
+    "horse_avg_speed_index",      # 過去走の平均スピード指数
+    "horse_avg_last3f",           # 過去走の平均上がり3F
+    # ---- 騎手 ----
     "jockey_n_rides", "jockey_win_rate", "jockey_place_rate",
-    "jockey_place_rate_dist", "jockey_place_rate_surface",
-    # 調教師
+    "jockey_place_rate_surface",  # 同一馬場での成績
+    "jockey_place_rate_dist",     # 同一距離帯での成績
+    # ---- 調教師 ----
     "trainer_n_rides", "trainer_win_rate", "trainer_place_rate",
-    "trainer_place_rate_dist", "trainer_place_rate_surface",
+    "trainer_place_rate_surface",
+    "trainer_place_rate_dist",
+    # ---- 騎手×馬コンビ ----
+    "combo_n_rides",              # この騎手がこの馬に乗った回数
+    "combo_place_rate",           # このコンビの複勝率
 ]

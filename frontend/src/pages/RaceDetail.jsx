@@ -122,34 +122,48 @@ export default function RaceDetail() {
       )}
 
       {/* 出走馬一覧（予測前） */}
-      {!result && race?.entries?.length > 0 && (
-        <div style={styles.entriesCard}>
-          <h3 style={styles.sectionTitle}>出走馬一覧</h3>
-          <table style={styles.entriesTable}>
-            <thead>
-              <tr>
-                {["馬番", "馬名", "騎手", "斤量", "馬体重", "着順"].map((h) => (
-                  <th key={h} style={styles.th}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {race.entries.map((e) => (
-                <tr key={e.horse_id} style={{ background: e.finish_pos <= 3 ? "#fffbea" : "#fff" }}>
-                  <td style={{ ...styles.td, fontWeight: "bold" }}>{e.horse_number}</td>
-                  <td style={styles.td}>{e.name}</td>
-                  <td style={styles.td}>{e.jockey || "—"}</td>
-                  <td style={styles.td}>{e.weight_carry ?? "—"}</td>
-                  <td style={styles.td}>{e.horse_weight ?? "—"}</td>
-                  <td style={{ ...styles.td, fontWeight: "bold", color: e.finish_pos <= 3 ? "#e67e22" : "inherit" }}>
-                    {e.finish_pos ?? "—"}
-                  </td>
+      {!result && race?.entries?.length > 0 && (() => {
+        const hasResults = race.entries.some(e => e.finish_pos != null);
+        const cols = hasResults
+          ? ["馬番", "馬名", "騎手", "斤量", "馬体重", "着順"]
+          : ["馬番", "馬名", "騎手", "斤量", "馬体重"];
+        return (
+          <div style={styles.entriesCard}>
+            <h3 style={styles.sectionTitle}>
+              出走馬一覧
+              {!hasResults && (
+                <span style={styles.upcomingTag}>出走予定</span>
+              )}
+            </h3>
+            <table style={styles.entriesTable}>
+              <thead>
+                <tr>
+                  {cols.map(h => <th key={h} style={styles.th}>{h}</th>)}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {race.entries.map(e => {
+                  const isTop = e.finish_pos != null && e.finish_pos <= 3;
+                  return (
+                    <tr key={e.horse_id} style={{ background: isTop ? "#fffbea" : "#fff" }}>
+                      <td style={{ ...styles.td, fontWeight: "bold" }}>{e.horse_number}</td>
+                      <td style={styles.td}>{e.name}</td>
+                      <td style={styles.td}>{e.jockey || "—"}</td>
+                      <td style={styles.td}>{e.weight_carry ?? "—"}</td>
+                      <td style={styles.td}>{e.horse_weight ?? "—"}</td>
+                      {hasResults && (
+                        <td style={{ ...styles.td, fontWeight: "bold", color: isTop ? "#e67e22" : "inherit" }}>
+                          {e.finish_pos ?? "—"}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -245,6 +259,16 @@ const styles = {
     padding: "20px 24px",
   },
   sectionTitle: { margin: "0 0 12px", fontSize: 15, fontWeight: "bold", color: "#2c3e50" },
+  upcomingTag: {
+    marginLeft: 10,
+    fontSize: 11,
+    fontWeight: "bold",
+    color: "#fff",
+    background: "#27ae60",
+    padding: "2px 8px",
+    borderRadius: 10,
+    verticalAlign: "middle",
+  },
   entriesTable: { width: "100%", borderCollapse: "collapse", fontSize: 14 },
   th: {
     background: "#f0f2f5",

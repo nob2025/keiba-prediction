@@ -98,6 +98,175 @@ def _shift_expanding_count(s: pd.Series) -> pd.Series:
 # メイン
 # ---------------------------------------------------------------------------
 
+def build_features_for_race(race_id: str) -> pd.DataFrame:
+    """
+    特定レース（未来・過去どちらでも）の特徴量を生成する。
+    出走馬の finish_pos が NULL でも動作する（予測用）。
+    """
+    from app.data.storage import connect
+
+    # 対象レース情報
+    with connect() as conn:
+        race = conn.execute("SELECT * FROM races WHERE race_id=?", (race_id,)).fetchone()
+        if race is None:
+            raise ValueError(f"レース {race_id} がDBにありません")
+
+        # 対象レースのエントリー（結果なしでも可）
+        target_rows = conn.execute("""
+            SELECT e.*, h.name as horse_name, j.name as jockey_name, tr.name as trainer_name
+            FROM entries e
+            JOIN horses h ON e.horse_id = h.horse_id
+            LEFT JOIN jockeys j ON e.jockey_id = j.jockey_id
+            LEFT JOIN trainers tr ON e.trainer_id = tr.trainer_id
+            WHERE e.race_id = ?
+            ORDER BY e.horse_number
+        """, (race_id,)).fetchall()
+
+    if not target_rows:
+        raise ValueError(f"レース {race_id} の出走馬データがありません")
+
+    race_date = pd.Timestamp(race["date"])
+
+    # 過去データ（対象レース日より前、結果あり）
+    hist_df = load_entries_df()
+    hist_df["date"] = pd.to_datetime(hist_df["date"])
+    hist_df = hist_df[hist_df["date"] < race_date].copy()
+    hist_df = hist_df.sort_values(["date", "race_id", "horse_number"]).reset_index(drop=True)
+
+    # 過去データにも特徴量計算用フラグを追加
+    hist_df["is_win"]  = (hist_df["finish_pos"] == 1).astype(int)
+    hist_df["is_top3"] = (hist_df["finish_pos"].le(3)).astype(int)
+    hist_df["dist_bucket"] = hist_df["distance"].map(_dist_bucket)
+    hist_df["speed_index"] = _compute_speed_index(hist_df)
+
+    # 対象レースの各馬について特徴量を計算
+    race_info = dict(race)
+    dist_bucket = _dist_bucket(race_info.get("distance"))
+    rows = []
+
+    for entry in target_rows:
+        e = dict(entry)
+        horse_id   = e["horse_id"]
+        jockey_id  = e.get("jockey_id")
+        trainer_id = e.get("trainer_id")
+
+        h = hist_df[hist_df["horse_id"] == horse_id]
+        j = hist_df[hist_df["jockey_id"] == jockey_id] if jockey_id else pd.DataFrame()
+        tr = hist_df[hist_df["trainer_id"] == trainer_id] if trainer_id else pd.DataFrame()
+
+        def _rate(s): return float(s.mean()) if len(s) > 0 else float("nan")
+        def _mean(s): return float(s.mean()) if len(s) > 0 else float("nan")
+
+        # --- 馬の全体成績 ---
+        n = len(h)
+        horse_win_rate   = _rate(h["is_win"])
+        horse_place_rate = _rate(h["is_top3"])
+        horse_avg_finish = _mean(h["finish_pos"].tail(5).astype(float)) if n > 0 else float("nan")
+        f1 = float(h["finish_pos"].iloc[-1]) if n >= 1 else float("nan")
+        f2 = float(h["finish_pos"].iloc[-2]) if n >= 2 else float("nan")
+        f3 = float(h["finish_pos"].iloc[-3]) if n >= 3 else float("nan")
+        days_since = (race_date - h["date"].iloc[-1]).days if n > 0 else float("nan")
+
+        # フォーム
+        wsum = (not pd.isna(f1))*3 + (not pd.isna(f2))*2 + (not pd.isna(f3))
+        horse_recent_form = (
+            ((0 if pd.isna(f1) else f1)*3 + (0 if pd.isna(f2) else f2)*2 + (0 if pd.isna(f3) else f3))
+            / wsum if wsum > 0 else float("nan")
+        )
+        prev3_mean = _mean(h["finish_pos"].iloc[-6:-3].astype(float)) if n >= 6 else float("nan")
+        horse_form_trend = horse_avg_finish - prev3_mean if not pd.isna(prev3_mean) else float("nan")
+
+        # スピード指数
+        horse_avg_speed_index = _mean(h["speed_index"])
+        horse_avg_last3f = _mean(pd.to_numeric(h["last3f"], errors="coerce")) if "last3f" in h.columns and len(h) > 0 else float("nan")
+
+        # --- 条件別成績 ---
+        hs = h[h["surface"] == race_info.get("surface")]
+        hd = h[h["dist_bucket"] == dist_bucket]
+        hv = h[h["venue"] == race_info.get("venue")]
+        horse_place_rate_surface = _rate(hs["is_top3"])
+        horse_place_rate_dist    = _rate(hd["is_top3"])
+        horse_place_rate_venue   = _rate(hv["is_top3"])
+
+        # --- 騎手・調教師 ---
+        j100 = j.tail(100)
+        jockey_n_rides        = len(j100)
+        jockey_win_rate       = _rate(j100["is_win"])
+        jockey_place_rate     = _rate(j100["is_top3"])
+        js = j[j["surface"] == race_info.get("surface")]
+        jd = j[j["dist_bucket"] == dist_bucket]
+        jockey_place_rate_surface = _rate(js["is_top3"].tail(50))
+        jockey_place_rate_dist    = _rate(jd["is_top3"].tail(50))
+
+        tr100 = tr.tail(100)
+        trainer_n_rides        = len(tr100)
+        trainer_win_rate       = _rate(tr100["is_win"])
+        trainer_place_rate     = _rate(tr100["is_top3"])
+        trs = tr[tr["surface"] == race_info.get("surface")]
+        trd = tr[tr["dist_bucket"] == dist_bucket]
+        trainer_place_rate_surface = _rate(trs["is_top3"].tail(50))
+        trainer_place_rate_dist    = _rate(trd["is_top3"].tail(50))
+
+        # --- コンビ ---
+        combo = h[h["jockey_id"] == jockey_id] if jockey_id else pd.DataFrame()
+        combo_n_rides    = len(combo)
+        combo_place_rate = _rate(combo["is_top3"])
+
+        rows.append({
+            "race_id": race_id,
+            "horse_id": horse_id,
+            "horse_name": e.get("horse_name", ""),
+            "date": race_date,
+            "is_win": float("nan"),
+            "is_top3": float("nan"),
+            "finish_pos": None,
+            # ---- FEATURE_COLUMNS ----
+            "distance": race_info.get("distance"),
+            "surface_code": SURFACE_MAP.get(race_info.get("surface"), -1),
+            "direction_code": DIRECTION_MAP.get(race_info.get("direction"), -1),
+            "grade_code": GRADE_MAP.get(race_info.get("grade"), 0),
+            "weather_code": WEATHER_MAP.get(race_info.get("weather"), -1),
+            "track_cond_code": TRACK_COND_MAP.get(race_info.get("track_cond"), -1),
+            "venue_code": VENUE_MAP.get(race_info.get("venue"), -1),
+            "age": e.get("age"),
+            "sex_code": SEX_MAP.get(e.get("sex"), -1),
+            "weight_carry": e.get("weight_carry"),
+            "horse_weight": e.get("horse_weight"),
+            "horse_weight_diff": e.get("horse_weight_diff"),
+            "horse_number": e.get("horse_number"),
+            "gate_number": e.get("gate_number"),
+            "horse_n_races": n,
+            "horse_win_rate": horse_win_rate,
+            "horse_place_rate": horse_place_rate,
+            "horse_avg_finish": horse_avg_finish,
+            "horse_finish_1": f1,
+            "horse_finish_2": f2,
+            "horse_finish_3": f3,
+            "horse_days_since_last": days_since,
+            "horse_recent_form": horse_recent_form,
+            "horse_form_trend": horse_form_trend,
+            "horse_place_rate_surface": horse_place_rate_surface,
+            "horse_place_rate_dist": horse_place_rate_dist,
+            "horse_place_rate_venue": horse_place_rate_venue,
+            "horse_avg_speed_index": horse_avg_speed_index,
+            "horse_avg_last3f": horse_avg_last3f,
+            "jockey_n_rides": jockey_n_rides,
+            "jockey_win_rate": jockey_win_rate,
+            "jockey_place_rate": jockey_place_rate,
+            "jockey_place_rate_surface": jockey_place_rate_surface,
+            "jockey_place_rate_dist": jockey_place_rate_dist,
+            "trainer_n_rides": trainer_n_rides,
+            "trainer_win_rate": trainer_win_rate,
+            "trainer_place_rate": trainer_place_rate,
+            "trainer_place_rate_surface": trainer_place_rate_surface,
+            "trainer_place_rate_dist": trainer_place_rate_dist,
+            "combo_n_rides": combo_n_rides,
+            "combo_place_rate": combo_place_rate,
+        })
+
+    return pd.DataFrame(rows)
+
+
 def build_feature_matrix_fast() -> pd.DataFrame:
     df = load_entries_df()
     if len(df) == 0:

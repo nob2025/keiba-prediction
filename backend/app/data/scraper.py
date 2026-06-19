@@ -98,6 +98,173 @@ def _to_float(text: str) -> float | None:
         return None
 
 
+def scrape_shutuba(race_id: str, retries: int = 2) -> bool:
+    """
+    出馬表（レース前）をスクレイピングして DB に保存する。
+    結果が出た後は scrape_race() で上書きする。
+    """
+    url = f"https://race.netkeiba.com/race/shutuba.html?race_id={race_id}"
+    soup = None
+    for attempt in range(retries + 1):
+        try:
+            soup = _get(url)
+            break
+        except Exception as e:
+            if attempt < retries:
+                time.sleep(REQUEST_INTERVAL)
+            else:
+                logger.warning(f"{race_id}: 出馬表取得失敗 {e}")
+                return False
+
+    # レース基本情報
+    race_info = _parse_race_info_shutuba(soup, race_id)
+    storage.upsert_race(race_info)
+
+    # 出馬表テーブル
+    table = soup.select_one("table.Shutuba_Table, table#shutuba_table, .HorseList")
+    if table is None:
+        # フォールバック: tbody の tr を探す
+        rows = soup.select("tr.HorseList")
+    else:
+        rows = table.select("tr.HorseList, tr[class*='HorseList']")
+
+    if not rows:
+        logger.warning(f"{race_id}: 出馬表テーブルなし")
+        return False
+
+    for row in rows:
+        cells = row.select("td")
+        if len(cells) < 6:
+            continue
+
+        horse_link   = row.select_one("a[href*='/horse/']")
+        jockey_link  = row.select_one("a[href*='/jockey/']")
+        trainer_link = row.select_one("a[href*='/trainer/']")
+
+        horse_id   = _extract_id(horse_link,   r"/horse/(\w+)")
+        jockey_id  = _extract_id(jockey_link,  r"/jockey/(?:result/recent/)?(\w+)")
+        trainer_id = _extract_id(trainer_link, r"/trainer/(?:result/recent/)?(\w+)")
+
+        if not horse_id:
+            continue
+
+        # 出馬表の列: 枠|馬番|馬名|性齢|斤量|騎手|調教師|馬体重|...
+        def _cell(i):
+            return cells[i].get_text(strip=True) if i < len(cells) else ""
+
+        gate_num     = _to_int(_cell(0))
+        horse_num    = _to_int(_cell(1))
+        sex_age      = _cell(3)          # 例: "牡3"
+        weight_carry = _to_float(_cell(4))
+        hw_text      = _cell(7)          # 馬体重 "504(+2)" or "計不"
+        horse_weight, weight_diff = _parse_horse_weight(hw_text)
+
+        if horse_id:
+            storage.upsert_horse({
+                "horse_id": horse_id,
+                "name": horse_link.get_text(strip=True) if horse_link else "",
+                "sex": sex_age[0] if sex_age else None,
+                "birth_year": None,
+            })
+        if jockey_id:
+            storage.upsert_jockey({
+                "jockey_id": jockey_id,
+                "name": jockey_link.get_text(strip=True) if jockey_link else "",
+            })
+        if trainer_id:
+            storage.upsert_trainer({
+                "trainer_id": trainer_id,
+                "name": trainer_link.get_text(strip=True) if trainer_link else "",
+            })
+
+        entry = {
+            "race_id": race_id,
+            "horse_id": horse_id,
+            "jockey_id": jockey_id,
+            "trainer_id": trainer_id,
+            "gate_number": gate_num,
+            "horse_number": horse_num,
+            "age": _to_int(sex_age[1:]) if len(sex_age) > 1 else None,
+            "sex": sex_age[0] if sex_age else None,
+            "weight_carry": weight_carry,
+            "horse_weight": horse_weight,
+            "horse_weight_diff": weight_diff,
+            "odds": None,
+            "popularity": None,
+            "finish_pos": None,   # レース前なので結果なし
+            "finish_time": None,
+            "last3f": None,
+            "margin": None,
+            "corner_pos": None,
+        }
+        storage.upsert_entry(entry)
+
+    n = len(rows)
+    logger.info(f"{race_id}: 出馬表保存 ({n} 頭)")
+    return True
+
+
+def _parse_race_info_shutuba(soup: BeautifulSoup, race_id: str) -> dict:
+    """race.netkeiba.com の出馬表ページからレース情報を抽出"""
+    venue_map = {
+        "01": "札幌", "02": "函館", "03": "福島", "04": "新潟",
+        "05": "東京", "06": "中山", "07": "中京", "08": "京都",
+        "09": "阪神", "10": "小倉",
+        "30": "門別", "35": "盛岡", "36": "水沢",
+        "42": "浦和", "43": "船橋", "44": "大井", "45": "川崎",
+        "46": "金沢", "47": "笠松", "48": "名古屋",
+        "50": "園田", "51": "姫路", "54": "高知", "55": "佐賀",
+        "65": "荒尾",
+    }
+    venue_code = race_id[4:6]
+    year = race_id[:4]
+
+    full_text = soup.get_text(" ", strip=True)
+
+    # レース名
+    race_name = ""
+    el = soup.select_one(".RaceName, .race_name, h1.RaceTitle")
+    if el:
+        race_name = el.get_text(strip=True)
+
+    # 距離・馬場
+    distance, surface, direction = None, None, None
+    m = re.search(r"(芝|ダ|障)([右左直])?(\d+)m", full_text)
+    if m:
+        s = m.group(1)
+        surface = "芝" if s == "芝" else "ダート" if s == "ダ" else "障害"
+        direction = {"右": "右", "左": "左", "直": "直線"}.get(m.group(2))
+        distance = int(m.group(3))
+
+    # 日付
+    date_m = re.search(r"(\d{4})年(\d{1,2})月(\d{1,2})日", full_text)
+    race_date = (
+        f"{date_m.group(1)}-{date_m.group(2).zfill(2)}-{date_m.group(3).zfill(2)}"
+        if date_m else f"{year}-01-01"
+    )
+
+    # グレード
+    grade = None
+    for g, label in [("GI", "G1"), ("GII", "G2"), ("GIII", "G3")]:
+        if g in full_text or g in race_name:
+            grade = label
+            break
+
+    return {
+        "race_id": race_id,
+        "date": race_date,
+        "venue": venue_map.get(venue_code, venue_code),
+        "race_name": race_name,
+        "race_number": _to_int(race_id[10:12]),
+        "distance": distance,
+        "surface": surface,
+        "direction": direction,
+        "grade": grade,
+        "weather": None,
+        "track_cond": None,
+    }
+
+
 def scrape_race(race_id: str, retries: int = 2) -> bool:
     """
     race_id のレース結果をスクレイピングしてDBに保存する。

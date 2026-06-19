@@ -11,9 +11,9 @@ build/
 .coverage
 htmlcov/
 
-# Data
-data/raw/
-data/processed/
+# Data (root level only — not backend/app/data/ which is source code)
+/data/
+
 *.csv
 *.parquet
 *.pkl

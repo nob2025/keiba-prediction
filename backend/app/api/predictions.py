@@ -4,7 +4,8 @@ from pydantic import BaseModel
 
 from app.models.predictor import RacePredictor
 from app.data.storage import connect
-from app.data.features_fast import build_feature_matrix_fast, FEATURE_COLUMNS
+from app.data.features_fast import build_features_for_race
+from app.data.features import FEATURE_COLUMNS
 
 router = APIRouter()
 
@@ -12,6 +13,8 @@ router = APIRouter()
 class HorsePrediction(BaseModel):
     horse_id: str
     name: str
+    horse_number: int | None = None
+    gate_number: int | None = None
     win_prob: float
     place_prob: float
     predicted_rank: int
@@ -24,11 +27,12 @@ class PredictionResponse(BaseModel):
 
 
 @lru_cache(maxsize=1)
-def _get_predictor() -> RacePredictor:
+def _get_place_model() -> RacePredictor:
     return RacePredictor.load("is_top3")
 
 
-def _get_win_predictor() -> RacePredictor:
+@lru_cache(maxsize=1)
+def _get_win_model() -> RacePredictor | None:
     try:
         return RacePredictor.load("is_win")
     except FileNotFoundError:
@@ -38,49 +42,45 @@ def _get_win_predictor() -> RacePredictor:
 @router.post("/", response_model=PredictionResponse)
 def predict(race_id: str):
     try:
-        place_model = _get_predictor()
+        place_model = _get_place_model()
     except FileNotFoundError as e:
-        raise HTTPException(status_code=503, detail=str(e))
+        raise HTTPException(status_code=503, detail=f"モデルが見つかりません: {e}")
 
-    win_model = _get_win_predictor()
+    win_model = _get_win_model()
 
-    # 特徴量を生成（対象レースのみ）
     try:
-        feat_df = build_feature_matrix_fast()
-        race_feat = feat_df[feat_df["race_id"] == race_id]
-        if len(race_feat) == 0:
-            raise HTTPException(status_code=404, detail=f"レース {race_id} のデータがありません")
+        feat_df = build_features_for_race(race_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-    # 予測
-    result_df = place_model.predict_race(race_feat)
+    if len(feat_df) == 0:
+        raise HTTPException(status_code=404, detail=f"レース {race_id} の出走馬データがありません")
+
+    result_df   = place_model.predict_race(feat_df)
     place_probs = result_df.set_index("horse_id")["prob"]
 
     win_probs = {}
     if win_model:
-        win_result = win_model.predict_race(race_feat)
-        win_probs = win_result.set_index("horse_id")["prob"].to_dict()
+        win_result = win_model.predict_race(feat_df)
+        win_probs  = win_result.set_index("horse_id")["prob"].to_dict()
 
-    # 馬名を取得
-    horse_ids = result_df["horse_id"].tolist()
-    with connect() as conn:
-        placeholders = ",".join("?" * len(horse_ids))
-        names = {
-            row["horse_id"]: row["name"]
-            for row in conn.execute(
-                f"SELECT horse_id, name FROM horses WHERE horse_id IN ({placeholders})",
-                horse_ids,
-            ).fetchall()
-        }
+    # 馬名・馬番・枠番を horse_name / horse_number / gate_number から取得
+    name_map  = feat_df.set_index("horse_id")["horse_name"].to_dict()
+    num_map   = feat_df.set_index("horse_id")["horse_number"].to_dict()
+    gate_map  = feat_df.set_index("horse_id")["gate_number"].to_dict()
 
     predictions = []
     for rank, row in enumerate(result_df.itertuples(), 1):
+        hid = row.horse_id
         predictions.append(HorsePrediction(
-            horse_id=row.horse_id,
-            name=names.get(row.horse_id, row.horse_id),
-            place_prob=round(float(place_probs.get(row.horse_id, 0)), 4),
-            win_prob=round(float(win_probs.get(row.horse_id, 0)), 4),
+            horse_id=hid,
+            name=name_map.get(hid, hid),
+            horse_number=num_map.get(hid),
+            gate_number=gate_map.get(hid),
+            place_prob=round(float(place_probs.get(hid, 0)), 4),
+            win_prob=round(float(win_probs.get(hid, 0)), 4),
             predicted_rank=rank,
         ))
 

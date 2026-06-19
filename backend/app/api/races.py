@@ -36,6 +36,29 @@ class RaceDetail(RaceSummary):
     entries: list[HorseEntry] = []
 
 
+@router.get("/upcoming", response_model=dict)
+def list_upcoming_races(days: int = 7):
+    """今日以降のレースを返す（出馬表収集済みのもの）"""
+    from datetime import date, timedelta
+    today = date.today().isoformat()
+    until = (date.today() + timedelta(days=days)).isoformat()
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT r.*, COUNT(e.id) as entry_count
+               FROM races r
+               LEFT JOIN entries e ON r.race_id = e.race_id
+               WHERE r.date >= ? AND r.date <= ?
+               GROUP BY r.race_id
+               ORDER BY r.date, r.race_number""",
+            (today, until),
+        ).fetchall()
+    races = []
+    for r in rows:
+        d = dict(r)
+        races.append(d)
+    return {"races": races}
+
+
 @router.get("/", response_model=dict)
 def list_races(
     date: str | None = Query(None, description="YYYY-MM-DD"),

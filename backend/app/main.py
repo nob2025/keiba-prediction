@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 
 from app.api import races, predictions
 from app.data.storage import init_db
+from app.data import upcoming_collector
 
 app = FastAPI(title="競馬予測API", version="0.1.0")
 
@@ -18,13 +19,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(races.router, prefix="/api/races", tags=["races"])
+app.include_router(races.router,       prefix="/api/races",       tags=["races"])
 app.include_router(predictions.router, prefix="/api/predictions", tags=["predictions"])
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/collect/status")
+def collect_status():
+    return upcoming_collector.get_status()
+
+
+@app.post("/api/collect/start")
+def collect_start(days: int = 3):
+    """出馬表収集を手動で開始する（すでに実行中なら何もしない）"""
+    s = upcoming_collector.get_status()
+    if not s["running"]:
+        upcoming_collector.start_background(days=days)
+    return upcoming_collector.get_status()
 
 
 # フロントエンド静的ファイルの配信
@@ -40,3 +55,4 @@ if _dist.exists():
 @app.on_event("startup")
 def startup():
     init_db()
+    upcoming_collector.start_background(days=3)

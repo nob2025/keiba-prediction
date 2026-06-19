@@ -4,7 +4,7 @@
 使い方:
   cd D:/code/keiba-prediction
   backend/.venv/Scripts/python scripts/train_model.py
-  backend\.venv\Scripts\python scripts/train_model.py --target is_win
+  backend/.venv/Scripts/python scripts/train_model.py --target is_win
 
 ポイント:
   - 時系列分割 (日付でtrain/val/test を分ける)
@@ -38,26 +38,31 @@ MODEL_DIR.mkdir(exist_ok=True)
 # 時系列分割
 # ---------------------------------------------------------------------------
 
-def time_split(df: pd.DataFrame, val_months: int = 1, test_months: int = 1):
+def time_split(df: pd.DataFrame, test_ratio: float = 0.15, val_ratio: float = 0.10):
     """
-    日付で train / val / test を分割する。
-    test  = 最新 test_months ヶ月
-    val   = その前 val_months ヶ月
+    日付順で train / val / test を分割する（比率ベース）。
+    データに日付の「空白期間」があっても正しく動作する。
+
+    test  = 最新 test_ratio 割
+    val   = その直前 val_ratio 割
     train = 残り全て
     """
-    df = df.sort_values("date")
-    max_date = df["date"].max()
+    dates = df["date"].sort_values().unique()
+    n = len(dates)
 
-    test_start = max_date - pd.DateOffset(months=test_months)
-    val_start = test_start - pd.DateOffset(months=val_months)
+    test_cut = dates[int(n * (1 - test_ratio))]
+    val_cut  = dates[int(n * (1 - test_ratio - val_ratio))]
 
-    train = df[df["date"] < val_start]
-    val = df[(df["date"] >= val_start) & (df["date"] < test_start)]
-    test = df[df["date"] >= test_start]
+    train = df[df["date"] < val_cut]
+    val   = df[(df["date"] >= val_cut) & (df["date"] < test_cut)]
+    test  = df[df["date"] >= test_cut]
 
-    logger.info(f"train: {len(train):,} ({train['date'].min().date()}〜{train['date'].max().date() if len(train) else '-'})")
-    logger.info(f"val  : {len(val):,} ({val['date'].min().date() if len(val) else '-'}〜{val['date'].max().date() if len(val) else '-'})")
-    logger.info(f"test : {len(test):,} ({test['date'].min().date() if len(test) else '-'}〜{test['date'].max().date() if len(test) else '-'})")
+    def _fmt(d):
+        return f"{d['date'].min().date()}〜{d['date'].max().date()}" if len(d) else "-"
+
+    logger.info(f"train: {len(train):,} ({_fmt(train)})")
+    logger.info(f"val  : {len(val):,}   ({_fmt(val)})")
+    logger.info(f"test : {len(test):,}  ({_fmt(test)})")
     return train, val, test
 
 
@@ -95,12 +100,13 @@ LGB_PARAMS = {
     "metric": "auc",
     "learning_rate": 0.05,
     "num_leaves": 31,
-    "min_child_samples": 20,
-    "feature_fraction": 0.8,
+    "min_child_samples": 30,   # 過学習抑制（デフォルト20→30）
+    "feature_fraction": 0.7,   # 特徴量サブサンプリング強化
     "bagging_fraction": 0.8,
     "bagging_freq": 5,
-    "lambda_l1": 0.1,
-    "lambda_l2": 0.1,
+    "lambda_l1": 0.5,          # L1正則化強化
+    "lambda_l2": 1.0,          # L2正則化強化
+    "min_gain_to_split": 0.1,  # 枝刈り
     "verbose": -1,
     "random_state": 42,
 }

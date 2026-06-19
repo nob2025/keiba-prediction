@@ -8,7 +8,12 @@ export default function App() {
     <BrowserRouter>
       <div style={styles.container}>
         <header style={styles.header}>
-          <Link to="/" style={styles.title}>🏇 競馬予測アプリ</Link>
+          <div style={styles.headerInner}>
+            <Link to="/" style={styles.title}>
+              🏇 競馬予測アプリ
+            </Link>
+            <span style={styles.subtitle}>LightGBM による着順予測</span>
+          </div>
         </header>
         <main style={styles.main}>
           <Routes>
@@ -16,27 +21,60 @@ export default function App() {
             <Route path="/race/:raceId" element={<RaceDetail />} />
           </Routes>
         </main>
+        <footer style={styles.footer}>
+          <small>※ 予測はあくまで参考情報です。馬券購入は自己責任でお願いします。</small>
+        </footer>
       </div>
     </BrowserRouter>
   );
 }
 
 const styles = {
-  container: { fontFamily: "sans-serif", minHeight: "100vh", background: "#f4f6f8" },
+  container: {
+    fontFamily: '"Hiragino Sans", "Meiryo", sans-serif',
+    minHeight: "100vh",
+    background: "#f0f2f5",
+    display: "flex",
+    flexDirection: "column",
+  },
   header: {
-    background: "#2c3e50",
-    padding: "12px 24px",
-    boxShadow: "0 2px 4px rgba(0,0,0,0.2)",
+    background: "linear-gradient(135deg, #1a252f 0%, #2c3e50 100%)",
+    padding: "0 24px",
+    boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
+  },
+  headerInner: {
+    maxWidth: 1100,
+    margin: "0 auto",
+    height: 56,
+    display: "flex",
+    alignItems: "center",
+    gap: 16,
   },
   title: {
     color: "#fff",
     textDecoration: "none",
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: "bold",
+    letterSpacing: "0.02em",
+  },
+  subtitle: {
+    color: "rgba(255,255,255,0.5)",
+    fontSize: 12,
   },
   main: {
-    maxWidth: 960,
+    maxWidth: 1100,
     margin: "0 auto",
-    padding: "24px 16px",
+    padding: "28px 16px",
+    flex: 1,
+    width: "100%",
+    boxSizing: "border-box",
+  },
+  footer: {
+    textAlign: "center",
+    padding: "12px 16px",
+    color: "#999",
+    fontSize: 12,
+    borderTop: "1px solid #ddd",
+    background: "#fff",
   },
 };

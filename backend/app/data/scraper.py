@@ -98,7 +98,7 @@ def _to_float(text: str) -> float | None:
         return None
 
 
-def scrape_race(race_id: str) -> bool:
+def scrape_race(race_id: str, retries: int = 2) -> bool:
     """
     race_id のレース結果をスクレイピングしてDBに保存する。
     Returns: True=成功, False=スキップ(既存 or エラー)
@@ -108,11 +108,18 @@ def scrape_race(race_id: str) -> bool:
         return False
 
     url = f"https://db.netkeiba.com/race/{race_id}/"
-    try:
-        soup = _get(url)
-    except Exception as e:
-        logger.warning(f"{race_id}: 取得失敗 {e}")
-        return False
+    soup = None
+    for attempt in range(retries + 1):
+        try:
+            soup = _get(url)
+            break
+        except Exception as e:
+            if attempt < retries:
+                logger.debug(f"{race_id}: リトライ {attempt+1}/{retries} ({e})")
+                time.sleep(REQUEST_INTERVAL)
+            else:
+                logger.warning(f"{race_id}: 取得失敗 {e}")
+                return False
 
     # --- レース基本情報 ---
     race_info = _parse_race_info(soup, race_id)

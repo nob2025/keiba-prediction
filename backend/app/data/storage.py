@@ -4,6 +4,15 @@ from contextlib import contextmanager
 
 DB_PATH = Path(__file__).parents[3] / "data" / "keiba.db"
 
+# SQLite の並行書き込み耐性を高める設定
+_TIMEOUT = 30  # 秒: ロック解放待ち時間
+
+
+def _configure(conn: sqlite3.Connection):
+    conn.execute("PRAGMA journal_mode=WAL")   # Write-Ahead Logging: 読み書き並行
+    conn.execute("PRAGMA synchronous=NORMAL") # WAL 時は NORMAL で十分
+    conn.execute("PRAGMA busy_timeout=30000") # 30秒待つ (ms 単位)
+
 
 def init_db():
     with connect() as conn:
@@ -75,8 +84,9 @@ def init_db():
 @contextmanager
 def connect():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=_TIMEOUT)
     conn.row_factory = sqlite3.Row
+    _configure(conn)
     try:
         yield conn
         conn.commit()

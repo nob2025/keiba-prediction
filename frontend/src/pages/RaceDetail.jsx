@@ -1,51 +1,69 @@
-import React, { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
-import axios from "axios";
+import React, { useState } from "react";
+import { useParams, Link } from "react-router-dom";
+import { predictRace } from "../api";
+import PredictionTable from "../components/PredictionTable";
 
 export default function RaceDetail() {
   const { raceId } = useParams();
-  const [prediction, setPrediction] = useState(null);
+  const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const runPrediction = () => {
+  const run = () => {
     setLoading(true);
     setError(null);
-    axios.post("/api/predictions/", { race_id: raceId })
-      .then((res) => setPrediction(res.data))
-      .catch((e) => setError(e.response?.data?.detail ?? "予測に失敗しました"))
+    predictRace(raceId)
+      .then(setResult)
+      .catch((e) => setError(e.response?.data?.detail ?? e.message))
       .finally(() => setLoading(false));
   };
 
   return (
     <div>
-      <h2>レース: {raceId}</h2>
-      <button onClick={runPrediction} disabled={loading}>
-        {loading ? "予測中..." : "予測実行"}
+      <p style={{ marginBottom: 8 }}>
+        <Link to="/">← レース一覧</Link>
+      </p>
+      <h2>レース予測: {raceId}</h2>
+
+      <button onClick={run} disabled={loading} style={styles.button}>
+        {loading ? "予測中..." : "予測を実行"}
       </button>
-      {error && <p style={{ color: "red" }}>{error}</p>}
-      {prediction && (
-        <table border="1" cellPadding="8" style={{ marginTop: 16, borderCollapse: "collapse" }}>
-          <thead>
-            <tr>
-              <th>予測順位</th>
-              <th>馬名</th>
-              <th>1着確率</th>
-              <th>3着内確率</th>
-            </tr>
-          </thead>
-          <tbody>
-            {prediction.predictions.map((h, i) => (
-              <tr key={h.horse_id} style={{ background: i < 3 ? "#fffbe6" : "white" }}>
-                <td>{h.predicted_rank}</td>
-                <td>{h.name}</td>
-                <td>{(h.win_prob * 100).toFixed(1)}%</td>
-                <td>{(h.place_prob * 100).toFixed(1)}%</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+
+      {error && (
+        <div style={styles.error}>
+          <strong>エラー:</strong> {error}
+        </div>
+      )}
+
+      {result && (
+        <div>
+          <p style={{ color: "#666", fontSize: 13 }}>
+            モデル: {result.model_version} &nbsp;|&nbsp;
+            {result.predictions.length} 頭出走
+          </p>
+          <PredictionTable predictions={result.predictions} />
+        </div>
       )}
     </div>
   );
 }
+
+const styles = {
+  button: {
+    padding: "10px 24px",
+    background: "#2c3e50",
+    color: "#fff",
+    border: "none",
+    borderRadius: 6,
+    cursor: "pointer",
+    fontSize: 15,
+  },
+  error: {
+    marginTop: 12,
+    padding: "10px 16px",
+    background: "#ffeaea",
+    border: "1px solid #e74c3c",
+    borderRadius: 6,
+    color: "#c0392b",
+  },
+};

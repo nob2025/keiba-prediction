@@ -2,8 +2,8 @@
 モデル学習スクリプト
 
 使い方:
-  cd D:\code\keiba-prediction
-  backend\.venv\Scripts\python scripts/train_model.py
+  cd D:/code/keiba-prediction
+  backend/.venv/Scripts/python scripts/train_model.py
   backend\.venv\Scripts\python scripts/train_model.py --target is_win
 
 ポイント:
